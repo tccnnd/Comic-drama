@@ -960,7 +960,7 @@ def render_shot_with_provider_policy(
     timeout_s: int = 900,
 ) -> dict[str, Any]:
     """Render one shot through the existing provider retry/fallback policy."""
-    from scripts.video_provider_adapters import VideoRenderRequest
+    from scripts.video_provider_adapters import VideoRenderRequest, VideoTaskAcceptedError
     from video_providers import get_video_provider_spec
 
     request = shot_request if isinstance(shot_request, dict) else {}
@@ -1045,6 +1045,8 @@ def render_shot_with_provider_policy(
                 )
             except Exception as exc:
                 last_error = str(exc)
+                if isinstance(exc, VideoTaskAcceptedError):
+                    break
                 if attempt <= max_retries:
                     error_text = last_error.lower()
                     backoff = (
@@ -1910,6 +1912,7 @@ def generate_scene_video_with_retry(
     from scripts.video_provider_adapters import (
         VideoProviderError,
         VideoRenderRequest,
+        VideoTaskAcceptedError,
         render_remote_video_provider,
     )
     from video_providers import get_video_provider_spec
@@ -2067,6 +2070,8 @@ def generate_scene_video_with_retry(
                 attempt,
                 last_error,
             )
+            if isinstance(exc, VideoTaskAcceptedError):
+                break
             if attempt <= max_retries:
                 logger.info("[video] Retrying in %.1fs...", retry_delay)
                 time.sleep(retry_delay)

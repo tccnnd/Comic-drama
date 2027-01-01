@@ -33,7 +33,11 @@ from scripts.rw_prompts import build_scene_video_prompts, scene_consistency_spec
 from scripts.rw_styles import normalize_audio_style, normalize_subtitle_style
 from scripts.rw_utils import clamp, media_duration, write_text
 from scripts.rw_voice import split_dialogue_speaker
-from scripts.video_provider_adapters import VideoRenderRequest, render_remote_video_provider
+from scripts.video_provider_adapters import (
+    VideoRenderRequest,
+    VideoTaskAcceptedError,
+    render_remote_video_provider,
+)
 from video_providers import get_video_provider_spec
 
 
@@ -558,7 +562,7 @@ def render_clip_with_meta(
             except Exception as exc:
                 last_exc = exc
                 last_error = str(exc)
-                if attempt <= max_retries:
+                if attempt <= max_retries and not isinstance(exc, VideoTaskAcceptedError):
                     # Use longer backoff for rate limiting / quota errors
                     error_str = str(exc).lower()
                     if "429" in error_str or "quota" in error_str or "饱和" in error_str:
@@ -585,6 +589,7 @@ def render_clip_with_meta(
                     print(
                         f"[video] {provider_spec.label} remote video provider failed for scene {scene_id} after {attempt} attempts; falling back to 2.5D clip: {exc}"
                     )
+                    break
     elif not shot_rendered and provider_spec.backend != "local":
         raise ValueError(f"Unsupported video provider backend: {provider_spec.backend}")
 

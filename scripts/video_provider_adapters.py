@@ -20,6 +20,14 @@ class VideoProviderError(RuntimeError):
     """Base error for remote video provider failures."""
 
 
+class VideoTaskAcceptedError(VideoProviderError):
+    """A job exists. Retrying the entire adapter would submit another one."""
+
+
+class _VideoTaskFailedError(VideoProviderError):
+    """Polling confirmed a terminal failure, so normal retry policy applies."""
+
+
 class VideoProviderConfigError(VideoProviderError):
     """Raised when a provider is selected but not configured."""
 
@@ -516,7 +524,7 @@ def _poll_task(
         if status in {"completed", "complete", "success", "succeeded", "done", "succeed"}:
             return result
         if status in {"failed", "failure", "error", "cancelled", "canceled", "expired"}:
-            raise VideoProviderError(
+            raise _VideoTaskFailedError(
                 f"{spec.label} task {task_id} failed: {json.dumps(result, ensure_ascii=False)}"
             )
         if _extract_video_url(result) or _extract_video_base64(result):
@@ -605,41 +613,59 @@ def _render_openai_official(
         {"Authorization": f"Bearer {api_key}"},
         timeout=120,
     )
-    _write_debug(request.run_dir, request.scene, f"{spec.id}_submit_response", response)
-
     task_id = _extract_task_id(response)
-    if not task_id:
+    try:
+        _write_debug(request.run_dir, request.scene, f"{spec.id}_submit_response", response)
+
+        if not task_id:
+            return _finish_video_result(
+                request,
+                spec,
+                response,
+                headers,
+                ffmpeg=ffmpeg,
+                run_guarded=run_guarded,
+                timeout_s=timeout_s,
+            )
+
+        poll_url = poll_url_template or _join_url(
+            base_url, _env(prefix, "POLL_PATH", f"videos/{task_id}").replace("{task_id}", task_id)
+        )
+        result = _poll_task(
+            request=request,
+            spec=spec,
+            task_id=task_id,
+            poll_url=poll_url,
+            headers=headers,
+            poll_interval=max(1.0, _env_float(prefix, "POLL_INTERVAL_SECONDS", 5.0)),
+            timeout_s=timeout_s,
+        )
+        if not (_extract_video_url(result) or _extract_video_base64(result)):
+            content_url = content_url_template or _join_url(
+                base_url,
+                _env(prefix, "CONTENT_PATH", f"videos/{task_id}/content").replace(
+                    "{task_id}", task_id
+                ),
+            )
+            result = {"video_url": content_url, "status": "completed"}
         return _finish_video_result(
             request,
             spec,
-            response,
+            result,
             headers,
             ffmpeg=ffmpeg,
             run_guarded=run_guarded,
             timeout_s=timeout_s,
         )
-
-    poll_url = poll_url_template or _join_url(
-        base_url, _env(prefix, "POLL_PATH", f"videos/{task_id}").replace("{task_id}", task_id)
-    )
-    result = _poll_task(
-        request=request,
-        spec=spec,
-        task_id=task_id,
-        poll_url=poll_url,
-        headers=headers,
-        poll_interval=max(1.0, _env_float(prefix, "POLL_INTERVAL_SECONDS", 5.0)),
-        timeout_s=timeout_s,
-    )
-    if not (_extract_video_url(result) or _extract_video_base64(result)):
-        content_url = content_url_template or _join_url(
-            base_url,
-            _env(prefix, "CONTENT_PATH", f"videos/{task_id}/content").replace("{task_id}", task_id),
-        )
-        result = {"video_url": content_url, "status": "completed"}
-    return _finish_video_result(
-        request, spec, result, headers, ffmpeg=ffmpeg, run_guarded=run_guarded, timeout_s=timeout_s
-    )
+    except _VideoTaskFailedError:
+        raise
+    except Exception as exc:
+        if not task_id:
+            raise
+        raise VideoTaskAcceptedError(
+            f"{spec.label} accepted task {task_id} but the result could not be retrieved. "
+            "Check this task before submitting another video."
+        ) from exc
 
 
 def _render_dashscope(
