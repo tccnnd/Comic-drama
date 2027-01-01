@@ -118,6 +118,19 @@ Exact names depend on the provider route in
 `scripts/video_provider_adapters.py`. Keep secrets in `.env` or the shell
 environment; never commit them.
 
+### A remote video was accepted but no file arrived
+
+On the OpenAI video route, a task ID means the service accepted the job.
+A polling or download error after that point stops automatic resubmission,
+even with retries left. Strict mode raises the error. Report and silent
+modes keep their existing local fallback behavior.
+
+Check the task ID in the error or the run's
+`debug/scene_XX_remote_video_sora_submit_response.json` for Sora.
+Look up the job at the same provider before rendering again. A manual
+rerun can create another billable job. An explicit failed or cancelled
+status still follows the configured retry policy.
+
 ### ComfyUI Unreachable
 
 Typical causes are a stopped ComfyUI process, a stale SSH tunnel, the wrong
